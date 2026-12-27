@@ -1,0 +1,19 @@
+{
+  "name": "My Salary",
+  "short_name": "My Salary",
+  "description": "Offline-first AED/EGP salary, savings, rotation & flight ticket tracker",
+  "start_url": "./index.html",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "portrait",
+  "background_color": "#0f172a",
+  "theme_color": "#0f766e",
+  "icons": [
+    {
+      "src": "./icon.svg?v=2",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}
