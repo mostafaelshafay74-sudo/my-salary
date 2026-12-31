@@ -339,6 +339,8 @@ details.card[open]>summary .chev{transform:rotate(90deg);color:var(--sea)}
       </div>
     </div>
 
+    <div id="instHome"></div>
+
     <div class="grid-2">
       <!-- Left column -->
       <div>
@@ -526,6 +528,8 @@ details.card[open]>summary .chev{transform:rotate(90deg);color:var(--sea)}
           <p class="tiny" style="margin:0 0 10px">Tap any row below to edit its amount, currency, or frequency. Closed rows stay clean and out of your way.</p>
           <label for="baseSalary">Usual monthly salary (AED)</label>
           <input id="baseSalary" type="number" min="0" step="0.01" inputmode="decimal" placeholder="e.g., 18000">
+          <label for="startMonth">Start tracking from</label>
+          <input id="startMonth" type="month">
           <div id="planList" style="margin-top:10px"></div>
         </div>
       </div>
@@ -544,6 +548,26 @@ details.card[open]>summary .chev{transform:rotate(90deg);color:var(--sea)}
             <span><i class="dot" style="background:var(--line)"></i><span id="planLegFree">Free 0</span></span>
           </div>
           <div class="tiny" id="planSummaryText"></div>
+        </div>
+
+        <div class="card">
+          <h2 class="card-title">Installments</h2>
+          <div id="instList"></div>
+          <input type="hidden" id="iId">
+          <label for="iName">Name</label><input id="iName" type="text" placeholder="e.g., Apartment">
+          <div class="two">
+            <div><label for="iAmt">Payment amount</label><input id="iAmt" type="number" min="0" step="0.01" inputmode="decimal"></div>
+            <div><label for="iCurr">Currency</label><select id="iCurr"><option>AED</option><option>EGP</option></select></div>
+          </div>
+          <div class="two">
+            <div><label for="iEvery">How often</label><select id="iEvery"><option value="1">Every month</option><option value="3" selected>Every 3 months</option><option value="6">Every 6 months</option><option value="12">Every year</option></select></div>
+            <div><label for="iDue">Next due date</label><input id="iDue" type="date"></div>
+          </div>
+          <div class="two">
+            <div><label for="iMonthly">My monthly saving (AED)</label><input id="iMonthly" type="number" min="0" step="0.01" inputmode="decimal" placeholder="Automatic"></div>
+            <div><label for="iSaved">Already saved (AED, with this month)</label><input id="iSaved" type="number" min="0" step="0.01" inputmode="decimal" placeholder="0"></div>
+          </div>
+          <button type="button" class="btn btn-soft" id="iSaveBtn" style="margin-top:10px">Save installment</button>
         </div>
 
         <details class="card">
@@ -583,25 +607,7 @@ details.card[open]>summary .chev{transform:rotate(90deg);color:var(--sea)}
           </div>
         </details>
 
-        <details class="card" style="cursor:pointer">
-          <summary style="list-style:none;display:flex;align-items:center;justify-content:space-between;gap:8px;font-weight:700;font-size:.92rem">
-            <span>Account balances (optional)</span>
-            <span class="chev">›</span>
-          </summary>
-          <div style="margin-top:10px;cursor:default">
-          <p class="tiny" style="margin:0 0 8px">Track where your money sits right now alongside your salary log.</p>
-          <div id="accountsList"></div>
-          <div class="two" style="margin-top:10px">
-            <input id="newAccName" type="text" placeholder="e.g., ENBD, Wio, Cash">
-            <select id="newAccCurr">
-              <option value="AED">AED</option>
-              <option value="EGP">EGP</option>
-            </select>
-          </div>
-          <button type="button" class="btn btn-soft" id="addAccBtn" style="margin-top:8px">Add account</button>
-          <div id="accountsTotal" class="muted" style="margin-top:10px;font-weight:600"></div>
-          </div>
-        </details>
+        
 
         <details class="card" style="cursor:pointer">
           <summary style="list-style:none;display:flex;align-items:center;justify-content:space-between;gap:8px;font-weight:700;font-size:.92rem">
@@ -1143,7 +1149,7 @@ details.card[open]>summary .chev{transform:rotate(90deg);color:var(--sea)}
         await persistState();
         toast('Imported data from your previous My Salary app');
       } else {
-        state = buildSampleState();
+        state = defaultState();
         storageEngine = 'IndexedDB';
         await persistState();
       }
@@ -1154,6 +1160,7 @@ details.card[open]>summary .chev{transform:rotate(90deg);color:var(--sea)}
   }
 
   async function persistState() {
+    ensureStart();
     try { localStorage.setItem(STORAGE_KEY, JSON.stringify(state)); } catch (_) {}
     try {
       await idbSet(STORAGE_KEY, state);
@@ -1201,11 +1208,75 @@ details.card[open]>summary .chev{transform:rotate(90deg);color:var(--sea)}
     }
   }
 
+  const beforeStart = m => !!state.startMonth && m < state.startMonth;
+  function ensureStart() {
+    if (state.startMonth || state.isSampleData) return;
+    state.startMonth = [currentMonth(), ...state.items.map(i => i.date.slice(0, 7))].sort()[0];
+  }
+
   function salaryForMonth(m) {
     if (Object.prototype.hasOwnProperty.call(state.salary, m)) {
       return Number(state.salary[m]) || 0;
     }
-    return Number(state.base) || 0;
+    if (beforeStart(m)) return 0;
+    const s = snapFor(m);
+    return Number(s ? s.sal : state.base) || 0;
+  }
+
+  function snapFor(m) {
+    return m < currentMonth() && state.snap ? state.snap[m] : null;
+  }
+  function planFor(cat, m) {
+    const s = snapFor(m);
+    if (s) return s.plan[cat];
+    if (cat === 'Installment' && state.installments && state.installments.length) return installmentPlan(m);
+    return state.plan[cat];
+  }
+  function toAed(amt, curr, m) {
+    if (curr !== 'EGP') return Number(amt) || 0;
+    const r = rateForMonth(m);
+    return r > 0 ? (Number(amt) || 0) / r : 0;
+  }
+  const billAed = (x, m = currentMonth()) => toAed(x.amt, x.curr, m);
+  const monthlyFor = (x, m = currentMonth()) => Number(x.monthly) || billAed(x, m) / x.every;
+  function installmentPlan(m) {
+    const v = state.installments.reduce((s, x) => s + monthlyFor(x, m), 0);
+    const bills = state.installments.reduce((s, x) => s + billAed(x, m), 0);
+    return { v: bills, c: 'AED', n: v > 0 && bills > 0 ? bills / v : 1, mode: 'fixed' };
+  }
+  function savedNow(x) {
+    const [y1, m1] = x.savedMonth.split('-').map(Number);
+    const [y2, m2] = currentMonth().split('-').map(Number);
+    return x.saved + monthlyFor(x) * Math.max(0, (y2 - y1) * 12 + m2 - m1);
+  }
+  function addMonths(date, n) {
+    const [y, m, d] = date.split('-').map(Number);
+    const last = new Date(Date.UTC(y, m - 1 + n + 1, 0)).getUTCDate();
+    return new Date(Date.UTC(y, m - 1 + n, Math.min(d, last))).toISOString().slice(0, 10);
+  }
+  const niceDate = d => new Date(d + 'T00:00:00Z').toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC' });
+  // Logged payments count toward the planned amount; only what goes above it is extra
+  function extraOver(cat, logged, m) {
+    const planned = monthlyPlanned(cat, m);
+    if (planMode(cat, m) !== 'fixed' || planned <= 0) return logged;
+    return Math.max(0, logged - planned * (Number(planFor(cat, m).n) || 1));
+  }
+  function familyTotal(m, list) {
+    const logged = list.filter(i => i.cat === 'Family transfer').reduce((s, i) => s + i.aed, 0);
+    return planMode('Family transfer', m) === 'fixed'
+      ? monthlyPlanned('Family transfer', m) + extraOver('Family transfer', logged, m)
+      : logged;
+  }
+  function freezePastMonths() {
+    if (!state.snap) state.snap = {};
+    if (state.isSampleData || !(state.base > 0)) return false;
+    let changed = false;
+    allMonths().filter(m => m < currentMonth() && !state.snap[m]).forEach(m => {
+      state.snap[m] = { sal: state.base, plan: JSON.parse(JSON.stringify(state.plan)) };
+      if (state.installments && state.installments.length) state.snap[m].plan.Installment = installmentPlan(m);
+      changed = true;
+    });
+    return changed;
   }
 
   function defaultPlanMode(cat) {
@@ -1214,20 +1285,25 @@ details.card[open]>summary .chev{transform:rotate(90deg);color:var(--sea)}
     return 'budget';
   }
 
-  function planMode(cat) {
-    const p = state.plan[cat];
+  function planMode(cat, m = currentMonth()) {
+    const p = planFor(cat, m);
     return (p && p.mode) ? p.mode : defaultPlanMode(cat);
   }
 
   function monthlyPlanned(cat, m = activeMonth) {
-    const p = state.plan[cat];
-    if (!p || !Number(p.v)) return 0;
+    const p = planFor(cat, m);
+    if (beforeStart(m) || !p || !Number(p.v)) return 0;
     const share = Number(p.v) / (Number(p.n) || 1);
     if (p.c === 'EGP') {
       const r = rateForMonth(m);
       return r > 0 ? share / r : 0;
     }
     return share;
+  }
+
+  function catsFor(m) {
+    const s = snapFor(m);
+    return [...new Set([...state.cats, ...(s ? Object.keys(s.plan) : []), ...(state.installments && state.installments.length ? ['Installment'] : [])])];
   }
 
   function itemsInMonth(m) {
@@ -1281,18 +1357,19 @@ details.card[open]>summary .chev{transform:rotate(90deg);color:var(--sea)}
     const closure = state.closures[m] || null;
     const closureToSavings = closure ? Math.max(0, Number(closure.toSavings) || 0) : 0;
 
-    const extraSaved = list.filter(i => i.cat === 'Savings').reduce((s, i) => s + i.aed, 0);
-    const autoSaved = planMode('Savings') === 'fixed' ? monthlyPlanned('Savings', m) : 0;
+    const loggedSavings = list.filter(i => i.cat === 'Savings').reduce((s, i) => s + i.aed, 0);
+    const autoSaved = planMode('Savings', m) === 'fixed' ? monthlyPlanned('Savings', m) : 0;
+    const extraSaved = extraOver('Savings', loggedSavings, m);
     const totalSaved = autoSaved + extraSaved + closureToSavings;
 
     // Auto-deducted fixed commitments (excluding Savings, counted above)
     let autoFixed = 0;
     const fixedBreakdown = [];
-    state.cats.forEach(cat => {
+    catsFor(m).forEach(cat => {
       if (cat === 'Savings') return;
       const pVal = monthlyPlanned(cat, m);
       if (pVal <= 0) return;
-      const mode = planMode(cat);
+      const mode = planMode(cat, m);
       if (mode === 'fixed') {
         autoFixed += pVal;
         fixedBreakdown.push({ cat, amt: pVal, mode: 'fixed' });
@@ -1300,23 +1377,26 @@ details.card[open]>summary .chev{transform:rotate(90deg);color:var(--sea)}
     });
 
     // Flights estimate (e.g. 800 AED/mo) for rollover tracking — actual ticket spent reduces remaining money directly
-    const flightsFundPlan = planMode('Flights') === 'fund' ? monthlyPlanned('Flights', m) : 0;
+    const flightsFundPlan = planMode('Flights', m) === 'fund' ? monthlyPlanned('Flights', m) : 0;
     const loggedFlights = list.filter(i => i.cat === 'Flights').reduce((s, i) => s + i.aed, 0);
+    const isFixed = c => planMode(c, m) === 'fixed' && monthlyPlanned(c, m) > 0;
     const loggedDaily = list
-      .filter(i => i.cat !== 'Savings' && i.cat !== 'Flights' && !(planMode(i.cat) === 'fixed' && monthlyPlanned(i.cat, m) > 0))
+      .filter(i => i.cat !== 'Savings' && i.cat !== 'Flights' && !isFixed(i.cat))
       .reduce((s, i) => s + i.aed, 0);
-    const loggedExtraFixed = list
-      .filter(i => i.cat !== 'Savings' && i.cat !== 'Flights' && planMode(i.cat) === 'fixed' && monthlyPlanned(i.cat, m) > 0)
-      .reduce((s, i) => s + i.aed, 0);
+    const loggedExtraFixed = [...new Set(list.map(i => i.cat))]
+      .filter(c => c !== 'Savings' && c !== 'Flights' && isFixed(c))
+      .reduce((s, c) => s + extraOver(c, list.filter(i => i.cat === c).reduce((t, i) => t + i.aed, 0), m), 0);
 
     // Remaining spendable pool AFTER fixed expenses & auto savings (+ any carry-over from previous closed month)
     const poolAfterFixed = Math.max(0, sal - autoSaved - extraSaved - autoFixed + carryIn);
-    const spentFromPool = loggedDaily + loggedFlights + loggedExtraFixed;
+    const spentFromPool = loggedDaily + extraOver('Flights', loggedFlights, m) + loggedExtraFixed;
     const spentExclSavings = autoFixed + spentFromPool;
     const left = sal - autoSaved - extraSaved - autoFixed + carryIn - spentFromPool;
 
+    const assigned = closure ? closureToSavings + (Number(closure.toFlights) || 0) + (Number(closure.toCarry) || 0) : 0;
+    const free = Math.round((left - assigned) * 100) / 100;
     return {
-      sal, autoSaved, extraSaved, closureToSavings, totalSaved,
+      free, sal, autoSaved, extraSaved, closureToSavings, totalSaved,
       autoFixed, fixedBreakdown, carryIn, closure,
       flightsFundPlan, loggedFlights, loggedDaily, loggedExtraFixed,
       poolAfterFixed, spentFromPool, spentExclSavings, left
@@ -1326,7 +1406,7 @@ details.card[open]>summary .chev{transform:rotate(90deg);color:var(--sea)}
   function flightsFundStats() {
     const months = allMonths().sort();
     const monthlyAlloc = planMode('Flights') === 'fund' ? monthlyPlanned('Flights', currentMonth()) : 0;
-    const totalAllocated = months.reduce((s, m) => s + (planMode('Flights') === 'fund' ? monthlyPlanned('Flights', m) : 0), 0);
+    const totalAllocated = months.reduce((s, m) => s + (planMode('Flights', m) === 'fund' ? monthlyPlanned('Flights', m) : 0), 0);
     const totalTopUps = Object.values(state.closures || {}).reduce((s, c) => s + (Number(c.toFlights) || 0), 0);
     const totalSpent = state.items.filter(i => i.cat === 'Flights').reduce((s, i) => s + i.aed, 0);
     const balance = totalAllocated + totalTopUps - totalSpent;
@@ -1339,6 +1419,13 @@ details.card[open]>summary .chev{transform:rotate(90deg);color:var(--sea)}
       ...state.items.map(i => i.date.slice(0, 7)),
       ...Object.keys(state.salary)
     ]);
+    Object.keys(state.snap || {}).forEach(m => set.add(m));
+    let m = state.startMonth || [...set].sort()[0];
+    while (m < currentMonth()) {
+      set.add(m);
+      const [y, mo] = m.split('-').map(Number);
+      m = new Date(Date.UTC(y, mo, 1)).toISOString().slice(0, 7);
+    }
     return [...set].sort().reverse();
   }
 
@@ -1451,7 +1538,7 @@ details.card[open]>summary .chev{transform:rotate(90deg);color:var(--sea)}
     const ms = monthSummary(activeMonth, list);
     const sal = ms.sal;
     const isOverridden = Object.prototype.hasOwnProperty.call(state.salary, activeMonth);
-    const left = ms.left;
+    const left = ms.free;
     const fund = flightsFundStats();
 
     const mr = rateForMonth(activeMonth);
@@ -1516,7 +1603,7 @@ details.card[open]>summary .chev{transform:rotate(90deg);color:var(--sea)}
     // Category breakdown
     const sums = {};
     list.forEach(i => { sums[i.cat] = (sums[i.cat] || 0) + i.aed; });
-    const allCatKeys = [...new Set([...Object.keys(sums), ...state.cats.filter(c => monthlyPlanned(c, activeMonth) > 0)])];
+    const allCatKeys = [...new Set([...Object.keys(sums), ...catsFor(activeMonth).filter(c => monthlyPlanned(c, activeMonth) > 0)])];
     const sorted = allCatKeys.sort((a, b) => (sums[b] || 0) - (sums[a] || 0));
     const maxCatVal = Math.max(1, ...sorted.map(c => Math.max(sums[c] || 0, monthlyPlanned(c, activeMonth))));
 
@@ -1526,13 +1613,14 @@ details.card[open]>summary .chev{transform:rotate(90deg);color:var(--sea)}
       $('catBreakdown').innerHTML = sorted.map(cat => {
         const loggedVal = sums[cat] || 0;
         const planVal = monthlyPlanned(cat, activeMonth);
-        const mode = planMode(cat);
+        const mode = planMode(cat, activeMonth);
         const isSave = cat === 'Savings';
         const isFixedAuto = mode === 'fixed' && planVal > 0;
         const isFund = mode === 'fund' && planVal > 0;
 
         // Effective value displayed on bar
-        const val = isFixedAuto ? planVal + loggedVal : loggedVal;
+        const extra = extraOver(cat, loggedVal, activeMonth);
+        const val = isFixedAuto ? planVal + extra : loggedVal;
         const isOver = !isSave && !isFixedAuto && planVal > 0 && loggedVal > planVal + 0.5;
         const pct = isFixedAuto ? 100 : Math.min(100, (val / Math.max(maxCatVal, planVal || 1)) * 100);
 
@@ -1540,7 +1628,7 @@ details.card[open]>summary .chev{transform:rotate(90deg);color:var(--sea)}
         let rightText = `${fmt(val)} AED`;
         if (isFixedAuto) {
           badge = ` <span class="badge badge-sea">Auto</span>`;
-          rightText = `${fmt(planVal)} AED${loggedVal > 0 ? ` (+${fmt(loggedVal)} extra)` : ''}`;
+          rightText = `${fmt(planVal)} AED${extra > 0 ? ` (+${fmt(extra)} extra)` : ''}`;
         } else if (isFund) {
           badge = ` <span class="badge badge-warn">Fund</span>`;
           const diff = planVal - loggedVal;
@@ -1559,7 +1647,7 @@ details.card[open]>summary .chev{transform:rotate(90deg);color:var(--sea)}
     // Close Month bar state
     if (ms.closure) {
       const c = ms.closure;
-      $('closeMonthStatus').innerHTML = `<span class="badge badge-sea">✓ Closed</span> Saved +${fmt(c.toSavings, 0)} · Flights +${fmt(c.toFlights, 0)} · Carry ${fmt(c.toCarry, 0)}`;
+      $('closeMonthStatus').innerHTML = `<span class="badge badge-sea">✓ Closed</span> <strong>Left this month: ${fmt(ms.left)} AED</strong><br>Savings ${fmt(c.toSavings)} · Flights ${fmt(c.toFlights)} · Carried ${fmt(c.toCarry)} · Still free ${fmt(ms.free)}`;
       $('openCloseModalBtn').textContent = 'Reopen';
     } else if (ms.left > 0) {
       $('closeMonthStatus').textContent = `Ready to organize ${fmt(ms.left, 0)} AED leftover`;
@@ -1570,6 +1658,7 @@ details.card[open]>summary .chev{transform:rotate(90deg);color:var(--sea)}
     }
 
     renderRotationBanner();
+    renderInstallments();
     renderTrend();
     renderRates();
     renderTransactions(list);
@@ -1795,6 +1884,7 @@ details.card[open]>summary .chev{transform:rotate(90deg);color:var(--sea)}
     if (document.activeElement !== $('baseSalary')) {
       $('baseSalary').value = state.base > 0 ? state.base : '';
     }
+    $('startMonth').value = state.startMonth || '';
     const r = activeRate();
     let totalPlanned = 0;
     let totalFixedNoSave = 0;
@@ -1803,11 +1893,17 @@ details.card[open]>summary .chev{transform:rotate(90deg);color:var(--sea)}
 
     const openCats = new Set([...$('planList').querySelectorAll('details[open]')].map(d => d.dataset.planCat));
 
-    const orderedCats = [...state.cats].sort((a, b) => {
+    const orderedCats = state.cats.filter(c => !(c === 'Installment' && state.installments && state.installments.length)).sort((a, b) => {
       const sa = monthlyPlanned(a, currentMonth()) > 0 ? 0 : 1;
       const sb = monthlyPlanned(b, currentMonth()) > 0 ? 0 : 1;
       return sa - sb;
     });
+
+    if (state.installments && state.installments.length) {
+      const share = monthlyPlanned('Installment', currentMonth());
+      totalPlanned += share;
+      totalFixedNoSave += share;
+    }
 
     $('planList').innerHTML = orderedCats.map(cat => {
       const p = state.plan[cat] || { v: 0, c: 'AED', n: 1, mode: defaultPlanMode(cat) };
@@ -1873,6 +1969,7 @@ details.card[open]>summary .chev{transform:rotate(90deg);color:var(--sea)}
     $('planList').querySelectorAll('.plan-row').forEach(row => {
       const cat = row.dataset.planCat;
       const savePlan = async () => {
+        freezePastMonths();
         state.plan[cat] = {
           v: Math.max(0, parseFloat(row.querySelector('[data-field="v"]').value) || 0),
           c: row.querySelector('[data-field="c"]').value,
@@ -1901,7 +1998,7 @@ details.card[open]>summary .chev{transform:rotate(90deg);color:var(--sea)}
       (missingEgpRate ? ' Set an exchange rate on the Month tab to include EGP plans.' : '');
 
     renderRotationSettings();
-    renderAccounts();
+    renderInstallments();
     renderCatManager();
   }
 
@@ -1916,17 +2013,20 @@ details.card[open]>summary .chev{transform:rotate(90deg);color:var(--sea)}
     banner.classList.remove('hidden');
     banner.style.display = 'flex';
     const dLeft = info.daysLeftInPhase;
+    const next = new Date(todayISO() + 'T00:00:00Z');
+    next.setUTCDate(next.getUTCDate() + dLeft);
+    const nextDate = next.toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC' });
     if (info.phase === 'on') {
       banner.style.borderColor = 'color-mix(in srgb,var(--sea) 35%,transparent)';
       $('rotBannerTitle').textContent = 'On-field now';
-      $('rotBannerSub').textContent = `Next off-days start soon · ~${info.tripsPerYear.toFixed(1)} trips/yr`;
+      $('rotBannerSub').textContent = `You go home on ${nextDate} · ~${info.tripsPerYear.toFixed(1)} trips/yr`;
       $('rotBannerDays').textContent = String(dLeft);
       $('rotBannerDays').style.color = 'var(--sea)';
       $('rotBannerUnit').textContent = dLeft === 1 ? 'DAY TO OFF' : 'DAYS TO OFF';
     } else {
       banner.style.borderColor = 'color-mix(in srgb,var(--save) 40%,transparent)';
       $('rotBannerTitle').textContent = 'Off-days now';
-      $('rotBannerSub').textContent = `Back to field soon · ~${info.tripsPerYear.toFixed(1)} trips/yr`;
+      $('rotBannerSub').textContent = `Resume duty on ${nextDate} · ~${info.tripsPerYear.toFixed(1)} trips/yr`;
       $('rotBannerDays').textContent = String(dLeft);
       $('rotBannerDays').style.color = 'var(--save)';
       $('rotBannerUnit').textContent = dLeft === 1 ? 'DAY LEFT' : 'DAYS LEFT';
@@ -1952,55 +2052,87 @@ details.card[open]>summary .chev{transform:rotate(90deg);color:var(--sea)}
     }
   }
 
-  function renderAccounts() {
-    if (!state.accounts.length) {
-      $('accountsList').innerHTML = `<div class="empty">No accounts added yet.</div>`;
-    } else {
-      $('accountsList').innerHTML = state.accounts.map(a => `
-        <div class="list-row" style="gap:8px">
-          <div class="row-main">
-            <div class="row-title">${esc(a.name)} <span class="badge badge-save">${esc(a.curr)}</span></div>
-          </div>
-          <input type="number" step="0.01" inputmode="decimal" style="width:120px;text-align:right" data-acc-bal="${esc(a.id)}" value="${a.bal ?? 0}" aria-label="${esc(a.name)} balance">
-          <button type="button" class="mini-btn del" data-acc-del="${esc(a.id)}" aria-label="Remove account">✕</button>
-        </div>
-      `).join('');
-
-      $('accountsList').querySelectorAll('[data-acc-bal]').forEach(inp => {
-        inp.addEventListener('change', async () => {
-          const acc = state.accounts.find(x => x.id === inp.dataset.accBal);
-          if (acc) acc.bal = parseFloat(inp.value) || 0;
-          await persistState();
-          updateAccountsTotal();
-        });
-      });
-      $('accountsList').querySelectorAll('[data-acc-del]').forEach(btn => {
-        btn.addEventListener('click', async () => {
-          state.accounts = state.accounts.filter(x => x.id !== btn.dataset.accDel);
-          await persistState();
-          renderAccounts();
-        });
-      });
-    }
-    updateAccountsTotal();
+  function instText(x) {
+    const bill = billAed(x), saved = savedNow(x);
+    const days = Math.round((Date.parse(x.due) - Date.parse(todayISO())) / 864e5);
+    const when = days < 0 ? `${-days} days late` : `${days} days left`;
+    if (!(bill > 0)) return `due ${niceDate(x.due)} · ${when} · set an exchange rate`;
+    const diff = saved - bill;
+    return `due ${niceDate(x.due)} · ${when}<br>${fmt(saved, 0)} of ${fmt(bill, 0)} AED saved · ${diff >= 0 ? fmt(diff, 0) + ' extra' : fmt(-diff, 0) + ' to go'}`;
   }
 
-  function updateAccountsTotal() {
-    const r = activeRate();
-    let totalAed = 0;
-    let hasEgp = false;
-    state.accounts.forEach(a => {
-      if (a.curr === 'EGP') {
-        hasEgp = true;
-        if (r > 0) totalAed += (Number(a.bal) || 0) / r;
-      } else {
-        totalAed += (Number(a.bal) || 0);
-      }
-    });
-    $('accountsTotal').textContent = state.accounts.length
-      ? `Total: ${fmt(totalAed)} AED${hasEgp && r <= 0 ? ' (EGP accounts need a rate)' : ''}`
+  function renderInstallments() {
+    const list = state.installments || [];
+    const row = (x, buttons) => `<div class="list-row"><div class="row-main"><strong>${esc(x.name)}</strong><div class="tiny">${instText(x)}</div></div><div class="row-actions">${buttons}</div></div>`;
+    $('instHome').innerHTML = list.length
+      ? `<div class="card" style="margin-bottom:12px">${list.map(x => row(x, `<button type="button" class="mini-btn" data-ipay="${esc(x.id)}">Paid</button>`)).join('')}</div>`
       : '';
+    $('instList').innerHTML = list.map(x => row(x, `<button type="button" class="mini-btn" data-iedit="${esc(x.id)}">Edit</button><button type="button" class="mini-btn del" data-idel="${esc(x.id)}">Delete</button>`)).join('');
   }
+
+  function fillInstallment(x) {
+    const old = !x && !(state.installments || []).length ? state.plan.Installment : null;
+    $('iId').value = x ? x.id : '';
+    $('iName').value = x ? x.name : '';
+    $('iAmt').value = x ? x.amt : (old && old.v) || '';
+    $('iCurr').value = x ? x.curr : (old && old.c) || 'AED';
+    $('iEvery').value = String(x ? x.every : (old && [1, 3, 12].includes(Number(old.n)) && old.n) || 3);
+    $('iDue').value = x ? x.due : '';
+    $('iMonthly').value = x && x.monthly ? x.monthly : '';
+    $('iSaved').value = x ? Math.round(savedNow(x) * 100) / 100 : '';
+  }
+
+  async function installmentsChanged() {
+    await persistState();
+    renderPlan();
+    renderMonth();
+  }
+
+  $('iSaveBtn').addEventListener('click', async () => {
+    const x = {
+      id: $('iId').value || uid(),
+      name: $('iName').value.trim() || 'Installment',
+      amt: parseFloat($('iAmt').value) || 0,
+      curr: $('iCurr').value,
+      every: Number($('iEvery').value),
+      due: $('iDue').value,
+      monthly: Math.max(0, parseFloat($('iMonthly').value) || 0),
+      saved: Math.max(0, parseFloat($('iSaved').value) || 0),
+      savedMonth: currentMonth()
+    };
+    if (!(x.amt > 0) || !x.due) { toast('Enter the amount and due date'); return; }
+    freezePastMonths();
+    state.installments = (state.installments || []).filter(y => y.id !== x.id).concat(x);
+    if (!state.cats.includes('Installment')) state.cats.push('Installment');
+    delete state.plan.Installment;
+    fillInstallment(null);
+    await installmentsChanged();
+    syncCategorySelects();
+    toast('Installment saved');
+  });
+
+  document.addEventListener('click', e => {
+    const b = e.target.closest('[data-ipay],[data-iedit],[data-idel]');
+    if (!b) return;
+    const x = state.installments.find(y => y.id === (b.dataset.ipay || b.dataset.iedit || b.dataset.idel));
+    if (!x) return;
+    if (b.dataset.iedit) return fillInstallment(x);
+    if (b.dataset.idel) return openConfirm('Delete installment?', `Remove ${x.name}?`, 'Delete', async () => {
+      freezePastMonths();
+      state.installments = state.installments.filter(y => y !== x);
+      await installmentsChanged();
+    });
+    const aed = Math.round(billAed(x) * 100) / 100;
+    if (!(aed > 0)) return toast('Set an exchange rate first');
+    openConfirm('Mark as paid?', `Record ${x.name}: ${fmt(aed)} AED paid today.`, 'Paid', async () => {
+      state.items.push({ id: uid(), date: todayISO(), cat: 'Installment', aed, egp: x.curr === 'EGP' ? x.amt : 0, note: x.name, route: '', airline: '', tripType: '', phase: '' });
+      x.saved = Math.max(0, savedNow(x) - aed);
+      x.savedMonth = currentMonth();
+      x.due = addMonths(x.due, x.every);
+      await installmentsChanged();
+      toast('Payment recorded');
+    });
+  });
 
   function renderCatManager() {
     $('catManagerList').innerHTML = state.cats.map(cat => {
@@ -2021,6 +2153,7 @@ details.card[open]>summary .chev{transform:rotate(90deg);color:var(--sea)}
           usedCount > 0 ? `This category has ${usedCount} existing entries (they will remain in history under "${cat}").` : 'Remove this category from your quick-add list?',
           'Remove',
           async () => {
+            freezePastMonths();
             state.cats = state.cats.filter(c => c !== cat);
             await persistState();
             syncCategorySelects();
@@ -2048,11 +2181,9 @@ details.card[open]>summary .chev{transform:rotate(90deg);color:var(--sea)}
       const ms = monthSummary(m, l);
       totalSaved += ms.totalSaved;
       totalTickets += ms.loggedFlights;
-      totalFam += planMode('Family transfer') === 'fixed'
-        ? monthlyPlanned('Family transfer', m) + l.filter(i => i.cat === 'Family transfer').reduce((s, i) => s + i.aed, 0)
-        : l.filter(i => i.cat === 'Family transfer').reduce((s, i) => s + i.aed, 0);
+      totalFam += familyTotal(m, l);
     });
-    state.items.filter(i => i.date.startsWith(sel) && i.cat !== 'Savings').forEach(i => {
+    state.items.filter(i => (activeSel === 'ALL' || i.date.startsWith(activeSel)) && i.cat !== 'Savings').forEach(i => {
       if (i.phase === 'on') onSpend += i.aed;
       if (i.phase === 'off') offSpend += i.aed;
     });
@@ -2115,10 +2246,9 @@ details.card[open]>summary .chev{transform:rotate(90deg);color:var(--sea)}
       const sal = ms.sal;
       const sv = ms.totalSaved;
       const sp = ms.spentExclSavings;
-      const fam = planMode('Family transfer') === 'fixed'
-        ? monthlyPlanned('Family transfer', m) + l.filter(i => i.cat === 'Family transfer').reduce((s, i) => s + i.aed, 0)
-        : l.filter(i => i.cat === 'Family transfer').reduce((s, i) => s + i.aed, 0);
+      const fam = familyTotal(m, l);
       const left = ms.left;
+      const free = ms.free;
       return `<tr data-jump-month="${esc(m)}">
         <td class="num"><strong>${esc(m)}</strong>${ms.closure ? ' <span class="badge badge-sea" style="padding:1px 5px;font-size:.66rem">✓</span>' : ''}</td>
         <td class="num">${fmt(sal, 0)}</td>
@@ -2126,9 +2256,10 @@ details.card[open]>summary .chev{transform:rotate(90deg);color:var(--sea)}
         <td class="num" style="color:var(--save)">${fmt(sv, 0)}</td>
         <td class="num">${fmt(fam, 0)}</td>
         <td class="num" style="${left < 0 ? 'color:var(--danger);font-weight:700' : 'font-weight:700'}">${fmt(left, 0)}</td>
+        <td class="num">${fmt(free, 0)}</td>
       </tr>`;
     }).join('');
-    $('historyTable').innerHTML = `<thead><tr><th>Month</th><th>Salary</th><th>Spent</th><th>Saved</th><th>Family</th><th>Net Left</th></tr></thead><tbody>${rows}</tbody>`;
+    $('historyTable').innerHTML = `<thead><tr><th>Month</th><th>Salary</th><th>Spent</th><th>Saved</th><th>Family</th><th>Left</th><th>Still free</th></tr></thead><tbody>${rows}</tbody>`;
     $('historyTable').querySelectorAll('[data-jump-month]').forEach(tr => {
       tr.addEventListener('click', () => {
         activeMonth = tr.dataset.jumpMonth;
@@ -2242,7 +2373,8 @@ details.card[open]>summary .chev{transform:rotate(90deg);color:var(--sea)}
     const item = state.items.find(x => x.id === id);
     if (!item) return;
     editingId = id;
-    $('eCat').value = state.cats.includes(item.cat) ? item.cat : 'Other';
+    $('eCat').innerHTML = [...new Set([...state.cats, item.cat])].map(c => `<option value="${esc(c)}">${esc(c)}</option>`).join('');
+    $('eCat').value = item.cat;
     $('eAmt').value = item.aed;
     $('eDate').value = item.date;
     $('eEgp').value = item.egp > 0 ? item.egp : '';
@@ -2604,21 +2736,20 @@ details.card[open]>summary .chev{transform:rotate(90deg);color:var(--sea)}
   });
 
   // Plan tab controls
+  $('startMonth').addEventListener('change', async () => {
+    if (!$('startMonth').value) return;
+    state.startMonth = $('startMonth').value;
+    await persistState();
+    renderPlan();
+    renderMonth();
+  });
   $('baseSalary').addEventListener('change', async () => {
+    freezePastMonths();
     state.base = Math.max(0, parseFloat($('baseSalary').value) || 0);
     await persistState();
     renderPlan();
     renderMonth();
     toast('Monthly salary saved');
-  });
-
-  $('addAccBtn').addEventListener('click', async () => {
-    const name = $('newAccName').value.trim();
-    if (!name) { toast('Enter an account name'); return; }
-    state.accounts.push({ id: uid(), name, curr: $('newAccCurr').value, bal: 0 });
-    $('newAccName').value = '';
-    await persistState();
-    renderAccounts();
   });
 
   $('addCatBtn').addEventListener('click', async () => {
@@ -2732,13 +2863,16 @@ details.card[open]>summary .chev{transform:rotate(90deg);color:var(--sea)}
     $('fDate').value = todayISO();
     $('tDate').value = todayISO();
     await loadState();
+    ensureStart();
+    if (freezePastMonths()) await persistState();
     applyTheme();
     syncCategorySelects();
     renderMonth();
     renderPlan();
     renderBackup();
     checkPersistentStorage();
-    // Pure offline-first: never make automatic network calls on startup (user taps Update when desired).
+    if (navigator.onLine) refreshRate(true);
+    window.addEventListener('online', () => refreshRate(true));
   }
   init();
 })();
