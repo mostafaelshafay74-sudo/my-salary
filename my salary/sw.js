@@ -1,4 +1,4 @@
-const CACHE = 'my-salary-pwa-v5';
+const CACHE = 'my-salary-pwa-v6';
 const ASSETS = ['./', './index.html', './manifest.json?v=2', './icon.svg?v=2'];
 self.addEventListener('install', e => {
   e.waitUntil(caches.open(CACHE).then(c => c.addAll(ASSETS)));
