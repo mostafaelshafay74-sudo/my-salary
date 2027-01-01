@@ -2113,6 +2113,7 @@ details.card[open]>summary .chev{transform:rotate(90deg);color:var(--sea)}
 
   function renderBoxes() {
     const btn = (act, id, label) => `<button type="button" class="mini-btn" data-box="${act}" data-id="${esc(id)}">${label}</button>`;
+    const open = new Set([...$('boxHome').querySelectorAll('details[data-open][open]')].map(d => d.dataset.open));
     const html = (state.boxes || []).filter(b => !b.hidden).map(b => {
       const bal = balance(b);
       let info = '';
@@ -2127,16 +2128,17 @@ details.card[open]>summary .chev{transform:rotate(90deg);color:var(--sea)}
         }
       }
       const log = b.log.slice(-12).reverse().map(e => `<div class="tiny">${esc(e.date)} · ${esc(e.note || e.kind)} · ${e.delta > 0 ? '+' : ''}${fmt(e.delta)} ${btn('undo', b.id + '|' + e.id, '✕')}</div>`).join('');
-      return `<div class="card" style="margin-bottom:10px"><div class="card-head"><h2 class="card-title">${esc(b.name)}</h2><strong class="num">${fmt(bal)} AED</strong></div>
-        <div class="tiny">${info}</div>
+      const due = b.type === 'big' && b.due ? `<div class="tiny">Pay on ${niceDate(b.due)}</div>` : '';
+      return `<details class="card" style="margin-bottom:10px" data-open="${esc(b.id)}"${open.has(b.id) ? ' open' : ''}><summary style="list-style:none;cursor:pointer"><div class="card-head" style="margin:0"><h2 class="card-title">${esc(b.name)} <span class="chev">›</span></h2><strong class="num">${fmt(bal)} AED</strong></div>${due}</summary>
+        <div class="tiny" style="margin-top:8px">${info}</div>
         <div class="row-actions" style="justify-content:flex-start;flex-wrap:wrap">${btn('add', b.id, '+ Add')}${btn('take', b.id, '− Take')}${b.type === 'big' ? btn('pay', b.id, 'Paid') : ''}${btn('edit', b.id, 'Edit')}${btn('up', b.id, '↑')}${btn('del', b.id, 'Delete')}</div>
-        <details><summary class="tiny">History</summary>${log}</details></div>`;
+        <div style="margin-top:8px">${log}</div></details>`;
     }).join('');
     const billHtml = bills().map(c => {
       const paid = loggedIn(c, currentMonth());
-      return `<div class="card" style="margin-bottom:10px"><div class="card-head"><h2 class="card-title">${esc(c)}</h2><strong class="num">${fmt(monthlyPlanned(c, currentMonth()))} AED</strong></div>
-        <div class="tiny">${paid > 0 ? `Paid ${fmt(paid)} AED this month` : 'Not paid yet this month'}</div>
-        <div class="row-actions" style="justify-content:flex-start">${btn('billpay', c, 'Paid')}${btn('billedit', c, 'Edit')}${btn('billdel', c, 'Delete')}</div></div>`;
+      return `<details class="card" style="margin-bottom:10px" data-open="${esc(c)}"${open.has(c) ? ' open' : ''}><summary style="list-style:none;cursor:pointer"><div class="card-head" style="margin:0"><h2 class="card-title">${esc(c)} <span class="chev">›</span></h2><strong class="num">${fmt(monthlyPlanned(c, currentMonth()))} AED</strong></div></summary>
+        <div class="tiny" style="margin-top:8px">${paid > 0 ? `Paid ${fmt(paid)} AED this month` : 'Not paid yet this month'}</div>
+        <div class="row-actions" style="justify-content:flex-start">${btn('billpay', c, 'Paid')}${btn('billedit', c, 'Edit')}${btn('billdel', c, 'Delete')}</div></details>`;
     }).join('');
     const hidden = (state.boxes || []).filter(b => b.hidden).map(b => btn('edit', b.id, 'Hidden: ' + esc(b.name))).join('');
     $('boxHome').innerHTML = html + billHtml + `<div class="row-actions" style="justify-content:flex-start;margin-bottom:12px">${btn('new', '', '+ New box')}${btn('fix', '', 'Correct free money')}${hidden}</div>`;
